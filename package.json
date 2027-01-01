@@ -1,0 +1,4 @@
+{ "name": "phoneshop", "private": true, "packageManager": "pnpm@9.15.9",
+  "pnpm": { "onlyBuiltDependencies": ["argon2", "esbuild", "prisma", "@prisma/engines"] },
+  "scripts": { "build": "turbo run build", "test": "turbo run test" },
+  "devDependencies": { "turbo": "^2", "typescript": "~5.9" } }

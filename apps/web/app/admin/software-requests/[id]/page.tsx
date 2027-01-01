@@ -1,0 +1,166 @@
+'use client';
+import { useCallback, useEffect, useState } from 'react';
+import { useParams } from 'next/navigation';
+import { formatShopDateTime, SoftwareStatus } from '@phoneshop/shared';
+import { api } from '../../../../lib/api';
+import { Currency, fields, Money, ReasonAction } from '../../../../lib/billing';
+import { formBody, useSave } from '../../../../lib/catalog';
+import { Attachments } from '../../../../lib/finance';
+import { usePermissions } from '../../../../lib/purchases';
+import { Job, SoftwareJobs } from '../../../../lib/software-jobs';
+import { useUi } from '../../../../lib/ui';
+
+import { ReceiveDevice } from '../../../../lib/staff-shop';
+interface Request {
+  id: string; requestNumber: string; status: SoftwareStatus; nextStatuses: SoftwareStatus[];
+  customerNameSnapshot: string; contactPhoneSnapshot: string; deviceBrand: string; deviceModel: string; imei: string | null;
+  problemDescription: string; conditionOnIntake: string | null; accessoriesReceived: string | null; closeReason: string | null; receivedAt: string | null;
+  diagnoses: { id: string; diagnosis: string; createdAt: string }[];
+  estimates: { id: string; version: number; status: 'PENDING' | 'APPROVED' | 'REJECTED' | 'SUPERSEDED'; expired: boolean; closesAs: 'REJECTED' | 'UNREPAIRABLE' | 'CANCELLED' | null;
+    currencyCode: Currency; totalAmount: string; validUntil: string; items: { id: string; description: string; quantity: number; unitPrice: string; discountAmount: string }[] }[];
+  invoices: { id: string; invoiceNumber: string; status: 'ISSUED' | 'CANCELLED'; currencyCode: Currency; totalAmount: string; remainingAmount: string }[];
+  jobs: Job[];
+  tests: { id: string; testName: string; result: 'PASS' | 'FAIL' }[];
+  handover: { personName: string; handedAt: string } | null;
+}
+type Line = { serviceId: string; description: string; quantity: string; unitPrice: string; discountAmount: string };
+const emptyLine: Line = { serviceId: '', description: '', quantity: '1', unitPrice: '', discountAmount: '' };
+
+export default function SoftwareRequestPage() {
+  const { t, locale } = useUi();
+  const { id } = useParams<{ id: string }>();
+  const permissions = usePermissions();
+  const can = (p: string) => permissions.includes(p);
+  const canWork = can('repairs.work'), canEstimate = can('repairs.estimate');
+  const [row, setRow] = useState<Request | null>(null);
+  const [services, setServices] = useState<{ id: string; nameAr: string; nameEn: string; isActive: boolean; serviceType: string }[]>([]);
+  const [lines, setLines] = useState<Line[]>([emptyLine]);
+  const load = useCallback(async () => {
+    setRow(await api<Request>('GET', `/software-requests/${id}`));
+    if (canEstimate || canWork) setServices(await api('GET', '/services'));
+  }, [id, canEstimate, canWork]);
+  const { save, fail, error, busy } = useSave(load);
+  useEffect(() => { load().catch(fail); }, [load, fail]);
+  if (!row) return error ? <p className="error" role="alert">{error}</p> : <p>{t.loading}</p>;
+
+  const statusName = (x: SoftwareStatus) => (x === 'UNREPAIRABLE' ? t.sw_UNREPAIRABLE : t[`rs_${x}`]);
+  const feeName = (x: 'REJECTED' | 'UNREPAIRABLE' | 'CANCELLED') => (x === 'UNREPAIRABLE' ? t.sw_feeUNREPAIRABLE : t[`fee${x}`]);
+  const post = (path: string, body: object) => save('POST', `/software-requests/${id}${path}`, body);
+  const when = (v: string) => formatShopDateTime(new Date(v), locale);
+  const next = (s: SoftwareStatus) => row.nextStatuses.includes(s);
+  const closed = ['REJECTED', 'UNREPAIRABLE', 'CANCELLED'].includes(row.status);
+  const canQuote = row.status === 'AWAITING_APPROVAL' || next('AWAITING_APPROVAL');
+  const latest = row.estimates[0];
+  const setLine = (i: number, change: Partial<Line>) => setLines(lines.map((l, n) => (n === i ? { ...l, ...change } : l)));
+  const move = (to: 'IN_PROGRESS' | 'TESTING' | 'READY', label: string) =>
+    canWork && next(to) && <button disabled={busy} onClick={() => post('/move', { to })}>{label}</button>;
+
+  return (
+    <>
+      <h1><bdi dir="ltr">{row.requestNumber}</bdi>: {statusName(row.status)}</h1>
+      {error && <p className="error" role="alert">{error}</p>}
+      <p>{row.customerNameSnapshot} <bdi dir="ltr">{row.contactPhoneSnapshot}</bdi></p>
+      <p><bdi>{row.deviceBrand} {row.deviceModel}</bdi> {row.imei && <bdi dir="ltr">{row.imei}</bdi>}</p>
+      <p>{t.problem}: {row.problemDescription}</p>
+      <p>{t.intakeCondition}: {row.conditionOnIntake}</p>
+      <p>{t.accessories}: {row.accessoriesReceived}</p>
+      {row.closeReason && <p>{t.reason}: {row.closeReason}</p>}
+      <Attachments owner="SOFTWARE_REQUEST" id={id} canUpload={can('repairs.intake')} />
+      <div className="row">
+        {canWork && !closed && row.status !== 'DELIVERED' && <button className="quiet" disabled={busy} onClick={() => post('/assign', {})}>{t.takeTicket}</button>}
+        {row.status === 'APPROVED' && move('IN_PROGRESS', t.startWork)}
+        {row.status === 'TESTING' && move('IN_PROGRESS', t.startWork)}
+        {move('TESTING', t.startTesting)}
+        {move('READY', t.markReady)}
+      </div>
+
+      {row.status === 'REQUESTED' && permissions.includes('repairs.intake') && <ReceiveDevice path={`/software-requests/${id}`} done={load} />}
+      <h2>{t.diagnosis}</h2>
+      {row.diagnoses.map((d) => <p key={d.id}>{d.diagnosis} <small>{when(d.createdAt)}</small></p>)}
+      {canWork && ['RECEIVED', 'DIAGNOSING', 'IN_PROGRESS', 'TESTING'].includes(row.status) && (
+        <form method="post" onSubmit={(e) => post('/diagnoses', { diagnosis: fields(e).diagnosis })}>
+          <label>{t.diagnosis}<input name="diagnosis" required minLength={3} maxLength={2000} /></label>
+          <button disabled={busy}>{t.addDiagnosis}</button>
+        </form>
+      )}
+
+      <h2>{t.estimates}</h2>
+      {row.estimates.map((e) => (
+        <div key={e.id} className="rate">
+          <p>#{e.version} {t[`es_${e.status}`]} {e.expired && `(${t.expired})`} {e.closesAs && feeName(e.closesAs)}</p>
+          <ul>{e.items.map((i) => <li key={i.id}>{i.description}: <bdi dir="ltr">{i.quantity} × {i.unitPrice}{i.discountAmount !== '0' && ` − ${i.discountAmount}`}</bdi></li>)}</ul>
+          <p>{t.total}: <Money value={e.totalAmount} currency={e.currencyCode} /> ، {t.validUntil} {when(e.validUntil)}</p>
+        </div>
+      ))}
+      {can('repairs.record_approval') && row.status === 'AWAITING_APPROVAL' && latest?.status === 'PENDING' && !latest.expired && (
+        <form method="post" onSubmit={(e) => post('/approve', { estimateId: latest.id, ...formBody(e) })}>
+          <label>{t.approvalChannel}<select name="approvalChannel">
+            <option value="IN_STORE">{t.IN_STORE}</option><option value="PHONE">{t.PHONE_CALL}</option><option value="WHATSAPP">{t.WHATSAPP}</option>
+          </select></label>
+          <label>{t.evidence}<input name="evidenceReference" maxLength={300} /></label>
+          <button disabled={busy}>{t.recordApproval} #{latest.version}</button>
+        </form>
+      )}
+      {canEstimate && canQuote && (
+        <details><summary>{t.newEstimate}</summary>
+          <form method="post" onSubmit={async (e) => { const f = fields(e);
+            if (await post('/estimates', { currencyCode: f.currencyCode, validUntil: `${f.validUntil}T23:59:59+03:00`, ...(f.closesAs && { closesAs: f.closesAs }),
+              items: lines.map((l) => ({ itemType: 'SERVICE', description: l.description, quantity: Number(l.quantity), unitPrice: l.unitPrice,
+                ...(l.serviceId && { serviceId: l.serviceId }), ...(l.discountAmount && { discountAmount: l.discountAmount }) })) })) setLines([emptyLine]); }}>
+            <label>{t.closesAs}<select name="closesAs"><option value="">{t.normalQuote}</option>
+              {(['REJECTED', 'UNREPAIRABLE', 'CANCELLED'] as const).map((s) => <option key={s} value={s}>{feeName(s)}</option>)}</select></label>
+            <label>{t.currency}<select name="currencyCode"><option value="YER">{t.YER}</option><option value="USD">{t.USD}</option></select></label>
+            <label>{t.validUntil}<input type="date" name="validUntil" required /></label>
+            {lines.map((l, i) => (
+              <fieldset key={i}>
+                <select aria-label={t.services} value={l.serviceId} onChange={(e) => {
+                  const s = services.find((x) => x.id === e.target.value);
+                  setLine(i, { serviceId: e.target.value, ...(s && { description: locale === 'ar' ? s.nameAr : s.nameEn }) }); }}>
+                  <option value="">{t.choose}</option>
+                  {services.filter((s) => s.isActive && s.serviceType === 'SOFTWARE').map((s) => <option key={s.id} value={s.id}>{locale === 'ar' ? s.nameAr : s.nameEn}</option>)}
+                </select>
+                <label>{t.details}<input value={l.description} required maxLength={300} onChange={(e) => setLine(i, { description: e.target.value })} /></label>
+                <label>{t.quantity}<input value={l.quantity} required type="number" min={1} onChange={(e) => setLine(i, { quantity: e.target.value })} /></label>
+                <label>{t.unitPrice}<input value={l.unitPrice} required inputMode="decimal" dir="ltr" onChange={(e) => setLine(i, { unitPrice: e.target.value })} /></label>
+                {can('discounts.grant') && <label>{t.lineDiscount}<input value={l.discountAmount} inputMode="decimal" dir="ltr" onChange={(e) => setLine(i, { discountAmount: e.target.value })} /></label>}
+                {lines.length > 1 && <button type="button" className="quiet" onClick={() => setLines(lines.filter((_, n) => n !== i))}>{t.remove}</button>}
+              </fieldset>
+            ))}
+            <button type="button" className="quiet" onClick={() => setLines([...lines, emptyLine])}>{t.addItem}</button>
+            <button disabled={busy}>{t.newEstimate}</button>
+          </form>
+        </details>
+      )}
+      {row.invoices.map((i) => (
+        <p key={i.id}>{can('invoices.view') ? <a href={`/admin/invoices/${i.id}`}><bdi dir="ltr">{i.invoiceNumber}</bdi></a> : <bdi dir="ltr">{i.invoiceNumber}</bdi>}
+          {' '}{t[i.status]} <Money value={i.totalAmount} currency={i.currencyCode} />
+          {i.status === 'ISSUED' && <> ، {t.remaining} <Money value={i.remainingAmount} currency={i.currencyCode} /></>}</p>
+      ))}
+
+      <SoftwareJobs jobs={row.jobs} services={services} post={post} busy={busy} canWork={canWork} canConsent={can('repairs.record_approval')}
+        working={['IN_PROGRESS', 'TESTING'].includes(row.status)} open={!closed && row.status !== 'DELIVERED'} />
+
+      {row.tests.map((x) => <p key={x.id}>{x.testName}: {t[x.result]}</p>)}
+      {canWork && row.status === 'TESTING' && (
+        <form method="post" onSubmit={(e) => post('/tests', formBody(e))}>
+          <label>{t.testName}<input name="testName" required maxLength={100} /></label>
+          <label>{t.result}<select name="result"><option value="PASS">{t.PASS}</option><option value="FAIL">{t.FAIL}</option></select></label>
+          <button disabled={busy}>{t.addTest}</button>
+        </form>
+      )}
+
+      {(['REJECTED', 'UNREPAIRABLE', 'CANCELLED'] as const)
+        .filter((s) => next(s) && can({ REJECTED: 'repairs.record_approval', CANCELLED: 'repairs.intake', UNREPAIRABLE: 'repairs.work' }[s]))
+        .map((s) => <ReasonAction key={s} label={`${t.closeTicket}: ${statusName(s)}`} busy={busy} onConfirm={(reason) => post('/close', { status: s, reason })} />)}
+
+      {can('repairs.intake') && !row.handover && (row.status === 'READY' || (closed && row.receivedAt)) && (
+        <form method="post" onSubmit={(e) => post('/handover', formBody(e))}>
+          <label>{t.receiver}<input name="personName" required maxLength={100} defaultValue={row.customerNameSnapshot} /></label>
+          {can('repairs.deliver_unpaid') && <label>{t.unpaidReason}<input name="unpaidReason" minLength={3} maxLength={300} /></label>}
+          <button disabled={busy}>{t.handover}</button>
+        </form>
+      )}
+      {row.handover && <p>{t.handedTo} {row.handover.personName}، {when(row.handover.handedAt)}</p>}
+    </>
+  );
+}

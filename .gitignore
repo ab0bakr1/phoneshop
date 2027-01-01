@@ -1,0 +1,8 @@
+node_modules
+dist
+.next
+.turbo
+.env
+apps/api/src/generated
+apps/api/var
+.expo/

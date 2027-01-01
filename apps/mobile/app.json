@@ -1,0 +1,1 @@
+{ "expo": { "name": "PhoneShop", "slug": "phoneshop", "userInterfaceStyle": "automatic", "version": "0.0.0", "plugins": ["expo-secure-store"] } }

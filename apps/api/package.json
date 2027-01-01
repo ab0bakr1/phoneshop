@@ -1,0 +1,36 @@
+{
+  "name": "@phoneshop/api",
+  "version": "0.0.0",
+  "private": true,
+  "scripts": {
+    "generate": "prisma generate",
+    "migrate": "prisma migrate deploy",
+    "seed": "node dist/seed.js",
+    "build": "prisma generate && tsc -p tsconfig.json",
+    "start": "node dist/main.js",
+    "test": "vitest run --no-file-parallelism"
+  },
+  "dependencies": {
+    "@aws-sdk/client-s3": "3.1188.0",
+    "@nestjs/common": "^11",
+    "@nestjs/core": "^11",
+    "@nestjs/platform-express": "^11",
+    "@phoneshop/shared": "workspace:*",
+    "@prisma/adapter-pg": "7.10.1",
+    "@prisma/client": "7.10.1",
+    "argon2": "^0.44",
+    "dotenv": "^17",
+    "jsonwebtoken": "^9",
+    "reflect-metadata": "^0.2",
+    "rxjs": "^7",
+    "zod": "^3"
+  },
+  "devDependencies": {
+    "@types/express": "^5",
+    "@types/jsonwebtoken": "^9",
+    "@types/node": "^22",
+    "prisma": "7.10.1",
+    "typescript": "~5.9",
+    "vitest": "^3"
+  }
+}

@@ -1,0 +1,1145 @@
+generator client {
+  provider     = "prisma-client"
+  output       = "../src/generated/prisma"
+  moduleFormat = "cjs"
+}
+datasource db {
+  provider = "postgresql"
+}
+
+model IdempotencyKey {
+  id          String   @id @default(uuid()) @db.Uuid
+  actorKey    String
+  scope       String
+  key         String
+  requestHash String
+  response    Json?
+  createdAt   DateTime @default(now()) @db.Timestamptz(3)
+  expiresAt   DateTime @db.Timestamptz(3)
+
+  @@unique([actorKey, scope, key])
+  @@index([expiresAt])
+  @@map("idempotency_keys")
+}
+
+model AuditLog {
+  id         String   @id @default(uuid()) @db.Uuid
+  userId     String?  @db.Uuid
+  user       User?    @relation(fields: [userId], references: [id])
+  action     String
+  entityType String
+  entityId   String   @db.Uuid
+  beforeData Json?
+  afterData  Json?
+  createdAt  DateTime @default(now()) @db.Timestamptz(3)
+
+  @@index([entityType, entityId])
+  @@index([userId, createdAt])
+  @@map("audit_logs")
+}
+
+model Branch {
+  id       String  @id @default(uuid()) @db.Uuid
+  name     String
+  code     String  @unique
+  isActive Boolean @default(true)
+  users    User[]
+  units    ProductUnit[]
+  @@map("branches")
+}
+
+model User {
+  id                 String        @id @default(uuid()) @db.Uuid
+  branchId           String?       @db.Uuid
+  fullName           String
+  phoneNormalized    String        @unique
+  passwordHash       String
+  isActive           Boolean       @default(true)
+  preferredLanguage  String        @default("ar")
+  mustChangePassword Boolean       @default(false)
+  failedLoginCount   Int           @default(0)
+  lockedUntil        DateTime?     @db.Timestamptz(3)
+  createdAt          DateTime      @default(now()) @db.Timestamptz(3)
+  updatedAt          DateTime      @updatedAt @db.Timestamptz(3)
+  branch             Branch?       @relation(fields: [branchId], references: [id])
+  roles              UserRole[]
+  sessions           AuthSession[]
+  auditLogs          AuditLog[]
+  customerAccount    CustomerAccount?
+  approvedRates      ExchangeRate[]
+  updatedSettings    SystemSetting[]
+  productPrices      ProductPriceHistory[]
+  servicePrices      ServicePriceHistory[]
+  @@map("users")
+}
+
+model Role {
+  id          String           @id @default(uuid()) @db.Uuid
+  code        String           @unique
+  name        String
+  users       UserRole[]
+  permissions RolePermission[]
+  @@map("roles")
+}
+
+model Permission {
+  id          String           @id @default(uuid()) @db.Uuid
+  code        String           @unique
+  description String
+  roles       RolePermission[]
+  @@map("permissions")
+}
+
+model UserRole {
+  userId String @db.Uuid
+  roleId String @db.Uuid
+  user   User   @relation(fields: [userId], references: [id])
+  role   Role   @relation(fields: [roleId], references: [id])
+  @@id([userId, roleId])
+  @@map("user_roles")
+}
+
+model RolePermission {
+  roleId       String     @db.Uuid
+  permissionId String     @db.Uuid
+  role         Role       @relation(fields: [roleId], references: [id])
+  permission   Permission @relation(fields: [permissionId], references: [id])
+  @@id([roleId, permissionId])
+  @@map("role_permissions")
+}
+
+model AuthSession {
+  id               String    @id @default(uuid()) @db.Uuid
+  userId           String    @db.Uuid
+  familyId         String    @db.Uuid
+  refreshTokenHash String    @unique
+  clientType       String
+  deviceName       String?
+  createdAt        DateTime  @default(now()) @db.Timestamptz(3)
+  lastUsedAt       DateTime  @default(now()) @db.Timestamptz(3)
+  expiresAt        DateTime  @db.Timestamptz(3)
+  revokedAt        DateTime? @db.Timestamptz(3)
+  user             User      @relation(fields: [userId], references: [id])
+  @@index([userId])
+  @@index([familyId])
+  @@map("auth_sessions")
+}
+
+model Customer {
+  id                   String            @id @default(uuid()) @db.Uuid
+  fullName             String
+  phoneNormalized      String
+  nameSearch           String            @default("") // set by a database trigger
+  email                String?
+  mergedIntoCustomerId String?           @db.Uuid
+  createdAt            DateTime          @default(now()) @db.Timestamptz(3)
+  updatedAt            DateTime          @updatedAt @db.Timestamptz(3)
+  mergedInto           Customer?         @relation("CustomerMerge", fields: [mergedIntoCustomerId], references: [id])
+  mergedFiles          Customer[]        @relation("CustomerMerge")
+  addresses            CustomerAddress[]
+  account              CustomerAccount?
+  @@index([phoneNormalized])
+  @@index([mergedIntoCustomerId])
+  @@map("customers")
+}
+
+model CustomerAddress {
+  id         String   @id @default(uuid()) @db.Uuid
+  customerId String   @db.Uuid
+  address    String
+  isDefault  Boolean  @default(false)
+  createdAt  DateTime @default(now()) @db.Timestamptz(3)
+  customer   Customer @relation(fields: [customerId], references: [id])
+  @@index([customerId])
+  @@map("customer_addresses")
+}
+
+model CustomerAccount {
+  id         String   @id @default(uuid()) @db.Uuid
+  customerId String   @unique @db.Uuid
+  userId     String   @unique @db.Uuid
+  customer   Customer @relation(fields: [customerId], references: [id])
+  user       User     @relation(fields: [userId], references: [id])
+  @@map("customer_accounts")
+}
+
+model Currency {
+  code          String         @id
+  name          String
+  decimalPlaces Int
+  ratesFrom     ExchangeRate[] @relation("RateFrom")
+  ratesTo       ExchangeRate[] @relation("RateTo")
+  variants      ProductVariant[]
+  services      Service[]
+  @@map("currencies")
+}
+
+model ExchangeRate {
+  id           String   @id @default(uuid()) @db.Uuid
+  fromCurrency String
+  toCurrency   String
+  rate         Decimal  @db.Decimal(18, 6)
+  approvedBy   String   @db.Uuid
+  effectiveAt  DateTime @db.Timestamptz(3)
+  from         Currency @relation("RateFrom", fields: [fromCurrency], references: [code], onUpdate: Restrict)
+  to           Currency @relation("RateTo", fields: [toCurrency], references: [code], onUpdate: Restrict)
+  approver     User     @relation(fields: [approvedBy], references: [id], onUpdate: Restrict)
+  @@unique([fromCurrency, effectiveAt])
+  @@map("exchange_rates")
+}
+
+model SystemSetting {
+  id        String   @id @default(uuid()) @db.Uuid
+  key       String   @unique
+  value     String
+  updatedBy String   @db.Uuid
+  updatedAt DateTime @updatedAt @db.Timestamptz(3)
+  updater   User     @relation(fields: [updatedBy], references: [id], onUpdate: Restrict)
+  @@map("system_settings")
+}
+
+model Category {
+  id       String     @id @default(uuid()) @db.Uuid
+  name     String
+  parentId String?    @db.Uuid
+  parent   Category?  @relation("Tree", fields: [parentId], references: [id])
+  children Category[] @relation("Tree")
+  products Product[]
+  @@map("categories")
+}
+
+model Brand {
+  id       String    @id @default(uuid()) @db.Uuid
+  name     String
+  products Product[]
+  @@map("brands")
+}
+
+model Product {
+  id          String           @id @default(uuid()) @db.Uuid
+  categoryId  String           @db.Uuid
+  brandId     String?          @db.Uuid
+  name        String
+  nameSearch  String           @default("") // set by a database trigger
+  productType String
+  isActive    Boolean          @default(true)
+  createdAt   DateTime         @default(now()) @db.Timestamptz(3)
+  updatedAt   DateTime         @updatedAt @db.Timestamptz(3)
+  category    Category         @relation(fields: [categoryId], references: [id])
+  brand       Brand?           @relation(fields: [brandId], references: [id])
+  variants    ProductVariant[]
+  @@map("products")
+}
+
+model ProductVariant {
+  id           String                @id @default(uuid()) @db.Uuid
+  productId    String                @db.Uuid
+  sku          String                @unique
+  stockType    String                @default("QUANTITY") // set by a database trigger
+  condition    String                @default("NEW")
+  color        String?
+  storage      String?
+  salePrice    Decimal               @db.Decimal(18, 2)
+  currencyCode String
+  isActive     Boolean               @default(true)
+  product      Product               @relation(fields: [productId], references: [id])
+  currency     Currency              @relation(fields: [currencyCode], references: [code], onUpdate: Restrict)
+  priceHistory ProductPriceHistory[]
+  units        ProductUnit[]
+  @@index([productId])
+  @@map("product_variants")
+}
+
+model ProductUnit {
+  id           String         @id @default(uuid()) @db.Uuid
+  variantId    String         @db.Uuid
+  imei         String? // partial unique index in the migration
+  serialNumber String?
+  status       String
+  branchId     String         @db.Uuid
+  variant      ProductVariant @relation(fields: [variantId], references: [id])
+  branch       Branch         @relation(fields: [branchId], references: [id])
+  @@index([variantId])
+  @@map("product_units")
+}
+
+model Service {
+  id           String                @id @default(uuid()) @db.Uuid
+  code         String                @unique
+  nameAr       String
+  nameEn       String
+  description  String?
+  serviceType  String
+  price        Decimal               @db.Decimal(18, 2)
+  currencyCode String
+  isActive     Boolean               @default(true)
+  currency     Currency              @relation(fields: [currencyCode], references: [code], onUpdate: Restrict)
+  priceHistory ServicePriceHistory[]
+  @@map("services")
+}
+
+model ProductPriceHistory {
+  id              String   @id @default(uuid()) @db.Uuid
+  variantId       String   @db.Uuid
+  oldPrice        Decimal? @db.Decimal(18, 2)
+  newPrice        Decimal  @db.Decimal(18, 2)
+  oldCurrencyCode String?
+  newCurrencyCode String
+  effectiveAt     DateTime @db.Timestamptz(3)
+  changedBy       String   @db.Uuid
+  variant ProductVariant @relation(fields: [variantId], references: [id], onUpdate: Restrict)
+  changer         User     @relation(fields: [changedBy], references: [id], onUpdate: Restrict)
+  @@index([variantId, effectiveAt])
+  @@map("product_price_history")
+}
+
+model ServicePriceHistory {
+  id              String   @id @default(uuid()) @db.Uuid
+  serviceId       String   @db.Uuid
+  oldPrice        Decimal? @db.Decimal(18, 2)
+  newPrice        Decimal  @db.Decimal(18, 2)
+  oldCurrencyCode String?
+  newCurrencyCode String
+  effectiveAt     DateTime @db.Timestamptz(3)
+  changedBy       String   @db.Uuid
+  service Service @relation(fields: [serviceId], references: [id], onUpdate: Restrict)
+  changer         User     @relation(fields: [changedBy], references: [id], onUpdate: Restrict)
+  @@index([serviceId, effectiveAt])
+  @@map("service_price_history")
+}
+
+model Inventory {
+  id               String   @id @default(dbgenerated("gen_random_uuid()")) @db.Uuid
+  branchId         String   @db.Uuid
+  variantId        String   @db.Uuid
+  quantity         Decimal  @db.Decimal(18, 2)
+  reservedQuantity Decimal  @default(0) @db.Decimal(18, 2)
+  averageCostYER   Decimal? @db.Decimal(18, 2)
+  @@unique([branchId, variantId])
+  @@map("inventories")
+}
+
+model StockMovement {
+  id            String   @id @default(dbgenerated("gen_random_uuid()")) @db.Uuid
+  branchId      String   @db.Uuid
+  variantId     String   @db.Uuid
+  productUnitId String?  @db.Uuid
+  movementType  String
+  quantity      Decimal  @db.Decimal(18, 2)
+  sourceType    String
+  sourceId      String   @db.Uuid
+  performedBy   String   @db.Uuid
+  reason        String
+  unitCostYER   Decimal? @db.Decimal(18, 2)
+  createdAt     DateTime @default(now()) @db.Timestamptz(3)
+  seq           BigInt   @default(autoincrement())
+  @@map("stock_movements")
+}
+
+model StockAdjustment {
+  id              String    @id @default(dbgenerated("gen_random_uuid()")) @db.Uuid
+  branchId        String    @db.Uuid
+  variantId       String    @db.Uuid
+  productUnitId   String?   @db.Uuid
+  quantityDelta   Decimal   @db.Decimal(18, 2)
+  reason          String
+  status          String    @default("PENDING")
+  requestedBy     String    @db.Uuid
+  reviewedBy      String?   @db.Uuid
+  reviewedAt      DateTime? @db.Timestamptz(3)
+  rejectionReason String?
+  createdAt       DateTime  @default(now()) @db.Timestamptz(3)
+  @@map("stock_adjustments")
+}
+
+model ProductUnitAcquisition {
+  id            String    @id @default(dbgenerated("gen_random_uuid()")) @db.Uuid
+  productUnitId String    @db.Uuid
+  variantId     String    @db.Uuid
+  costSource    String
+  unitCost      Decimal   @db.Decimal(18, 2)
+  currencyCode  String
+  exchangeRate  Decimal   @db.Decimal(18, 6)
+  unitCostYER   Decimal   @db.Decimal(18, 2)
+  acquiredAt    DateTime  @default(now()) @db.Timestamptz(3)
+  endedAt       DateTime? @db.Timestamptz(3)
+  purchaseReceiptItemId String? @db.Uuid
+  buybackTransactionId  String? @db.Uuid
+  voidedAt      DateTime? @db.Timestamptz(3)
+  @@map("product_unit_acquisitions")
+}
+
+model Supplier {
+  id        String     @id @default(dbgenerated("gen_random_uuid()")) @db.Uuid
+  name      String
+  phone     String?
+  isActive  Boolean    @default(true)
+  createdAt DateTime   @default(now()) @db.Timestamptz(3)
+  purchases Purchase[]
+  @@map("suppliers")
+}
+
+model Purchase {
+  id                    String            @id @default(dbgenerated("gen_random_uuid()")) @db.Uuid
+  supplierId            String            @db.Uuid
+  status                String            @default("DRAFT")
+  supplierInvoiceNumber String?
+  totalAmount           Decimal           @db.Decimal(18, 2)
+  currencyCode          String
+  exchangeRate          Decimal?          @db.Decimal(18, 6)
+  totalAmountYER        Decimal?          @db.Decimal(18, 2)
+  statusReason          String?
+  createdBy             String            @db.Uuid
+  createdAt             DateTime          @default(now()) @db.Timestamptz(3)
+  orderedAt             DateTime?         @db.Timestamptz(3)
+  supplier              Supplier          @relation(fields: [supplierId], references: [id])
+  items                 PurchaseItem[]
+  receipts              PurchaseReceipt[]
+  @@map("purchases")
+}
+
+model PurchaseItem {
+  id         String   @id @default(dbgenerated("gen_random_uuid()")) @db.Uuid
+  purchaseId String   @db.Uuid
+  variantId  String   @db.Uuid
+  quantity   Decimal  @db.Decimal(18, 2)
+  unitCost   Decimal  @db.Decimal(18, 2)
+  purchase   Purchase @relation(fields: [purchaseId], references: [id])
+  @@map("purchase_items")
+}
+
+model PurchaseReceipt {
+  id             String                @id @default(dbgenerated("gen_random_uuid()")) @db.Uuid
+  purchaseId     String                @db.Uuid
+  branchId       String                @db.Uuid
+  receivedBy     String                @db.Uuid
+  receivedAt     DateTime              @default(now()) @db.Timestamptz(3)
+  currencyCode   String
+  exchangeRate   Decimal               @db.Decimal(18, 6)
+  reversedAt     DateTime?             @db.Timestamptz(3)
+  reversedBy     String?               @db.Uuid
+  reversalReason String?
+  purchase       Purchase              @relation(fields: [purchaseId], references: [id])
+  items          PurchaseReceiptItem[]
+  @@map("purchase_receipts")
+}
+
+model PurchaseReceiptItem {
+  id               String          @id @default(dbgenerated("gen_random_uuid()")) @db.Uuid
+  receiptId        String          @db.Uuid
+  purchaseItemId   String          @db.Uuid
+  variantId        String          @db.Uuid
+  receivedQuantity Decimal         @db.Decimal(18, 2)
+  receipt          PurchaseReceipt @relation(fields: [receiptId], references: [id])
+  @@map("purchase_receipt_items")
+}
+
+model Invoice {
+  id                 String        @id @default(dbgenerated("gen_random_uuid()")) @db.Uuid
+  saleId             String?       @db.Uuid
+  repairTicketId     String?       @db.Uuid
+  softwareRequestId  String?       @db.Uuid
+  replacesInvoiceId  String?       @db.Uuid
+  customerId         String?       @db.Uuid
+  branchId           String        @db.Uuid
+  invoiceNumber      String        @unique
+  status             String        @default("ISSUED")
+  currencyCode       String
+  subtotalAmount     Decimal       @db.Decimal(18, 2)
+  discountTotal      Decimal       @db.Decimal(18, 2)
+  taxTotal           Decimal       @db.Decimal(18, 2)
+  totalAmount        Decimal       @db.Decimal(18, 2)
+  exchangeRate       Decimal       @db.Decimal(18, 6)
+  totalAmountYER     Decimal       @db.Decimal(18, 2)
+  issuedAt           DateTime      @default(now()) @db.Timestamptz(3)
+  issuedBy           String        @db.Uuid
+  cancelledAt        DateTime?     @db.Timestamptz(3)
+  cancelledBy        String?       @db.Uuid
+  cancellationReason String?
+  items              InvoiceItem[]
+  allocations        PaymentAllocation[]
+  @@map("invoices")
+}
+
+model InvoiceItem {
+  id               String   @id @default(dbgenerated("gen_random_uuid()")) @db.Uuid
+  invoiceId        String   @db.Uuid
+  position         Int
+  description      String
+  itemType         String
+  saleItemId       String?  @db.Uuid
+  serviceId        String?  @db.Uuid
+  quantity         Decimal  @db.Decimal(18, 2)
+  unitPrice        Decimal  @db.Decimal(18, 2)
+  discountAmount   Decimal  @db.Decimal(18, 2)
+  taxRate          Decimal  @db.Decimal(5, 2)
+  taxAmount        Decimal  @db.Decimal(18, 2)
+  lineTotal        Decimal  @db.Decimal(18, 2)
+  unitCostSnapshot Decimal? @db.Decimal(18, 2)
+  invoice          Invoice  @relation(fields: [invoiceId], references: [id])
+  @@map("invoice_items")
+}
+
+model BankAccount {
+  id            String  @id @default(dbgenerated("gen_random_uuid()")) @db.Uuid
+  bankName      String
+  accountName   String
+  accountNumber String
+  isActive      Boolean @default(true)
+  @@unique([bankName, accountNumber])
+  @@map("bank_accounts")
+}
+
+model Payment {
+  id              String              @id @default(dbgenerated("gen_random_uuid()")) @db.Uuid
+  customerId      String?             @db.Uuid
+  branchId        String              @db.Uuid
+  createdBy       String              @db.Uuid
+  createdAt       DateTime            @default(now()) @db.Timestamptz(3)
+  method          String
+  status          String
+  amount          Decimal             @db.Decimal(18, 2)
+  currencyCode    String
+  exchangeRate    Decimal?            @db.Decimal(18, 6)
+  amountYER       Decimal?            @db.Decimal(18, 2)
+  paidAt          DateTime            @db.Timestamptz(3)
+  reviewedBy      String?             @db.Uuid
+  reviewedAt      DateTime?           @db.Timestamptz(3)
+  rejectionReason String?
+  reversedBy      String?             @db.Uuid
+  reversedAt      DateTime?           @db.Timestamptz(3)
+  reversalReason  String?
+  allocations     PaymentAllocation[]
+  proof           PaymentProof?
+  @@map("payments")
+}
+
+model PaymentProof {
+  id                   String   @id @default(dbgenerated("gen_random_uuid()")) @db.Uuid
+  paymentId            String   @unique @db.Uuid
+  bankAccountId        String   @db.Uuid
+  proofFile            String?
+  transactionReference String
+  transferredAt        DateTime @db.Timestamptz(3)
+  reviewStatus         String   @default("PENDING")
+  reviewedBy           String?  @db.Uuid
+  payment              Payment  @relation(fields: [paymentId], references: [id])
+  @@map("payment_proofs")
+}
+
+model PaymentAllocation {
+  id                    String    @id @default(dbgenerated("gen_random_uuid()")) @db.Uuid
+  paymentId             String    @db.Uuid
+  invoiceId             String    @db.Uuid
+  allocatedAmount       Decimal   @db.Decimal(18, 2)
+  invoiceCurrencyAmount Decimal?  @db.Decimal(18, 2)
+  exchangeRate          Decimal?  @db.Decimal(18, 6)
+  createdAt             DateTime  @default(now()) @db.Timestamptz(3)
+  reversedAt            DateTime? @db.Timestamptz(3)
+  reversedBy            String?   @db.Uuid
+  reversalReason        String?
+  payment               Payment   @relation(fields: [paymentId], references: [id])
+  invoice               Invoice   @relation(fields: [invoiceId], references: [id])
+  @@map("payment_allocations")
+}
+
+model MoneyMovement {
+  id             String   @id @default(dbgenerated("gen_random_uuid()")) @db.Uuid
+  paymentId      String?  @db.Uuid
+  disbursementId String?  @db.Uuid
+  branchId       String   @db.Uuid
+  performedBy    String   @db.Uuid
+  direction      String
+  method         String
+  originalAmount Decimal  @db.Decimal(18, 2)
+  currencyCode   String
+  exchangeRate   Decimal  @db.Decimal(18, 6)
+  amountYER      Decimal  @db.Decimal(18, 2)
+  occurredAt     DateTime @db.Timestamptz(3)
+  reversesId     String?  @unique @db.Uuid
+  @@map("money_movements")
+}
+
+model Disbursement {
+  id String @id @default(dbgenerated("gen_random_uuid()")) @db.Uuid
+  branchId String @db.Uuid
+  createdBy String @db.Uuid
+  createdAt DateTime @default(now()) @db.Timestamptz(3)
+  method String
+  status String @default("CONFIRMED")
+  purpose String
+  supplierId String? @db.Uuid
+  amount Decimal @db.Decimal(18, 2)
+  currencyCode String
+  exchangeRate Decimal @db.Decimal(18, 6)
+  amountYER Decimal @db.Decimal(18, 2)
+  paidAt DateTime @db.Timestamptz(3)
+  bankAccountId String? @db.Uuid
+  transactionReference String?
+  reversedBy String? @db.Uuid
+  reversedAt DateTime? @db.Timestamptz(3)
+  reversalReason String?
+  purchaseAllocations PurchasePaymentAllocation[]
+  expenseAllocations ExpensePaymentAllocation[]
+  buybackAllocations BuybackPaymentAllocation[]
+  @@map("disbursements")
+}
+
+model Expense {
+  id String @id @default(dbgenerated("gen_random_uuid()")) @db.Uuid
+  branchId String @db.Uuid
+  category String
+  description String
+  amount Decimal @db.Decimal(18, 2)
+  currencyCode String
+  exchangeRate Decimal @db.Decimal(18, 6)
+  amountYER Decimal @db.Decimal(18, 2)
+  incurredAt DateTime @db.Timestamptz(3)
+  status String @default("RECORDED")
+  createdBy String @db.Uuid
+  createdAt DateTime @default(now()) @db.Timestamptz(3)
+  cancelledBy String? @db.Uuid
+  cancelledAt DateTime? @db.Timestamptz(3)
+  cancellationReason String?
+  allocations ExpensePaymentAllocation[]
+  @@map("expenses")
+}
+
+model PurchasePaymentAllocation {
+  id String @id @default(dbgenerated("gen_random_uuid()")) @db.Uuid
+  purchaseId String @db.Uuid
+  disbursementId String @db.Uuid
+  allocatedAmount Decimal @db.Decimal(18, 2)
+  documentCurrencyAmount Decimal @db.Decimal(18, 2)
+  exchangeRate Decimal @db.Decimal(18, 6)
+  createdAt DateTime @default(now()) @db.Timestamptz(3)
+  reversedBy String? @db.Uuid
+  reversedAt DateTime? @db.Timestamptz(3)
+  reversalReason String?
+  disbursement Disbursement @relation(fields: [disbursementId], references: [id])
+  @@map("purchase_payment_allocations")
+}
+
+model ExpensePaymentAllocation {
+  id String @id @default(dbgenerated("gen_random_uuid()")) @db.Uuid
+  expenseId String @db.Uuid
+  disbursementId String @db.Uuid
+  allocatedAmount Decimal @db.Decimal(18, 2)
+  documentCurrencyAmount Decimal @db.Decimal(18, 2)
+  exchangeRate Decimal @db.Decimal(18, 6)
+  createdAt DateTime @default(now()) @db.Timestamptz(3)
+  reversedBy String? @db.Uuid
+  reversedAt DateTime? @db.Timestamptz(3)
+  reversalReason String?
+  disbursement Disbursement @relation(fields: [disbursementId], references: [id])
+  expense Expense @relation(fields: [expenseId], references: [id])
+  @@map("expense_payment_allocations")
+}
+
+model UnitCostAdjustment {
+  id String @id @default(dbgenerated("gen_random_uuid()")) @db.Uuid
+  acquisitionId String @db.Uuid
+  type String
+  stockMovementId String? @db.Uuid
+  expenseId String? @db.Uuid
+  reversesId String? @unique @db.Uuid
+  amount Decimal @db.Decimal(18, 2)
+  currencyCode String
+  exchangeRate Decimal @db.Decimal(18, 6)
+  amountYER Decimal @db.Decimal(18, 2)
+  createdBy String @db.Uuid
+  createdAt DateTime @default(now()) @db.Timestamptz(3)
+  @@map("unit_cost_adjustments")
+}
+
+model Attachment {
+  id String @id @default(dbgenerated("gen_random_uuid()")) @db.Uuid
+  ownerType String
+  ownerId String @db.Uuid
+  storageKey String @unique
+  fileName String
+  mimeType String
+  sizeBytes Int
+  sha256 String
+  uploadedBy String @db.Uuid
+  createdAt DateTime @default(now()) @db.Timestamptz(3)
+  @@map("attachments")
+}
+
+model Sale {
+  id                    String    @id @db.Uuid
+  branchId              String    @db.Uuid
+  customerId            String?   @db.Uuid
+  createdBy             String    @db.Uuid
+  channel               String
+  fulfillmentMethod     String
+  status                String    @default("COMPLETED")
+  currencyCode          String
+  discountTotal         Decimal   @db.Decimal(18, 2)
+  taxTotal              Decimal   @db.Decimal(18, 2)
+  deliveryFee           Decimal   @default(0) @db.Decimal(18, 2)
+  totalAmount           Decimal   @db.Decimal(18, 2)
+  exchangeRate          Decimal   @db.Decimal(18, 6)
+  totalAmountYER        Decimal   @db.Decimal(18, 2)
+  customerNameSnapshot  String?
+  customerPhoneSnapshot String?
+  paymentMethod         String?
+  confirmedAt           DateTime? @db.Timestamptz(3)
+  confirmedBy           String?   @db.Uuid
+  completedAt           DateTime? @db.Timestamptz(3)
+  createdAt             DateTime  @default(now()) @db.Timestamptz(3)
+  cancelledAt           DateTime? @db.Timestamptz(3)
+  cancelledBy           String?   @db.Uuid
+  cancellationReason    String?
+  @@map("sales")
+}
+
+model SaleItem {
+  id               String    @id @db.Uuid
+  saleId           String    @db.Uuid
+  variantId        String    @db.Uuid
+  productUnitId    String?   @db.Uuid
+  quantity         Decimal   @db.Decimal(18, 2)
+  unitPrice        Decimal   @db.Decimal(18, 2)
+  unitCostSnapshot Decimal?  @db.Decimal(18, 2)
+  discountAmount   Decimal   @db.Decimal(18, 2)
+  taxRate          Decimal   @db.Decimal(5, 2)
+  taxAmount        Decimal   @db.Decimal(18, 2)
+  releasedAt       DateTime? @db.Timestamptz(3)
+  @@map("sale_items")
+}
+
+model Warranty {
+  id             String    @id @default(dbgenerated("gen_random_uuid()")) @db.Uuid
+  warrantyType   String
+  saleItemId     String?   @unique @db.Uuid
+  repairTicketId String?   @unique @db.Uuid
+  startsAt       DateTime  @db.Timestamptz(3)
+  endsAt         DateTime  @db.Timestamptz(3)
+  terms          String    @default("")
+  exclusions     String    @default("")
+  voidedAt       DateTime? @db.Timestamptz(3)
+  voidedBy       String?   @db.Uuid
+  voidReason     String?
+  voidSourceId   String?   @db.Uuid
+  @@map("warranties")
+}
+
+model SalesReturn {
+  id             String            @id @default(dbgenerated("gen_random_uuid()")) @db.Uuid
+  saleId         String            @db.Uuid
+  invoiceId      String            @db.Uuid
+  status         String            @default("REQUESTED")
+  reason         String
+  createdBy      String            @db.Uuid
+  createdAt      DateTime          @default(now()) @db.Timestamptz(3)
+  inspectedBy    String?           @db.Uuid
+  inspectedAt    DateTime?         @db.Timestamptz(3)
+  closedBy       String?           @db.Uuid
+  closedAt       DateTime?         @db.Timestamptz(3)
+  closeReason    String?
+  currencyCode   String
+  totalAmount    Decimal?          @db.Decimal(18, 2)
+  exchangeRate   Decimal?          @db.Decimal(18, 6)
+  totalAmountYER Decimal?          @db.Decimal(18, 2)
+  items          SalesReturnItem[]
+  @@map("sales_returns")
+}
+
+model SalesReturnItem {
+  id              String      @id @default(dbgenerated("gen_random_uuid()")) @db.Uuid
+  salesReturnId   String      @db.Uuid
+  saleItemId      String      @db.Uuid
+  invoiceItemId   String      @db.Uuid
+  quantity        Decimal     @db.Decimal(18, 2)
+  itemCondition   String?
+  restockDecision String?
+  amount          Decimal?    @db.Decimal(18, 2)
+  salesReturn     SalesReturn @relation(fields: [salesReturnId], references: [id])
+  @@map("sales_return_items")
+}
+
+model Refund {
+  id             String   @id @default(dbgenerated("gen_random_uuid()")) @db.Uuid
+  paymentId      String   @db.Uuid
+  salesReturnId  String?  @db.Uuid
+  disbursementId String?  @unique @db.Uuid
+  status         String   @default("PENDING")
+  reason         String
+  amount         Decimal  @db.Decimal(18, 2)
+  currencyCode   String
+  exchangeRate   Decimal? @db.Decimal(18, 6)
+  amountYER      Decimal? @db.Decimal(18, 2)
+  createdBy      String   @db.Uuid
+  createdAt      DateTime @default(now()) @db.Timestamptz(3)
+  @@map("refunds")
+}
+model RepairCounter {
+  year Int @id
+  last Int
+  @@map("repair_counters")
+}
+model RepairTicket {
+  id String @id @default(dbgenerated("gen_random_uuid()")) @db.Uuid
+  ticketNumber String @unique
+  customerId String @db.Uuid
+  branchId String @db.Uuid
+  relatedTicketId String? @db.Uuid
+  channel String
+  status String
+  problemDescription String
+  deviceBrand String
+  deviceModel String
+  imei String?
+  conditionOnIntake String?
+  accessoriesReceived String?
+  customerNameSnapshot String
+  contactPhoneSnapshot String
+  createdBy String @db.Uuid
+  createdAt DateTime @default(now()) @db.Timestamptz(3)
+  receivedBy String? @db.Uuid
+  receivedAt DateTime? @db.Timestamptz(3)
+  closeReason String?
+  @@map("repair_tickets")
+}
+model RepairStatusHistory {
+  id String @id @default(dbgenerated("gen_random_uuid()")) @db.Uuid
+  repairTicketId String @db.Uuid
+  fromStatus String?
+  toStatus String
+  changedBy String @db.Uuid
+  changedAt DateTime @default(dbgenerated("clock_timestamp()")) @db.Timestamptz(3)
+  @@map("repair_status_history")
+}
+model RepairDiagnosis {
+  id String @id @default(dbgenerated("gen_random_uuid()")) @db.Uuid
+  repairTicketId String @db.Uuid
+  technicianId String @db.Uuid
+  diagnosis String
+  createdAt DateTime @default(now()) @db.Timestamptz(3)
+  @@map("repair_diagnoses")
+}
+model RepairAssignment {
+  id String @id @default(dbgenerated("gen_random_uuid()")) @db.Uuid
+  repairTicketId String @db.Uuid
+  technicianId String @db.Uuid
+  assignedBy String @db.Uuid
+  assignedAt DateTime @default(now()) @db.Timestamptz(3)
+  @@map("repair_assignments")
+}
+model RepairEstimate {
+  id String @id @default(dbgenerated("gen_random_uuid()")) @db.Uuid
+  repairTicketId String? @db.Uuid
+  softwareRequestId String? @db.Uuid
+  version Int
+  status String @default("PENDING")
+  closesAs String?
+  currencyCode String
+  totalAmount Decimal @db.Decimal(18, 2)
+  validUntil DateTime @db.Timestamptz(3)
+  invoiceId String? @unique @db.Uuid
+  createdBy String @db.Uuid
+  createdAt DateTime @default(now()) @db.Timestamptz(3)
+  items RepairEstimateItem[]
+  approval RepairEstimateApproval?
+  @@map("repair_estimates")
+}
+model RepairEstimateItem {
+  id String @id @default(dbgenerated("gen_random_uuid()")) @db.Uuid
+  estimateId String @db.Uuid
+  position Int
+  itemType String
+  serviceId String? @db.Uuid
+  description String
+  quantity Int
+  unitPrice Decimal @db.Decimal(18, 2)
+  discountAmount Decimal @db.Decimal(18, 2) @default(0)
+  estimate RepairEstimate @relation(fields: [estimateId], references: [id])
+  @@map("repair_estimate_items")
+}
+model RepairEstimateApproval {
+  id String @id @default(dbgenerated("gen_random_uuid()")) @db.Uuid
+  estimateId String @unique @db.Uuid
+  approvalChannel String
+  evidenceReference String?
+  recordedBy String @db.Uuid
+  approvedAt DateTime @default(now()) @db.Timestamptz(3)
+  estimate RepairEstimate @relation(fields: [estimateId], references: [id])
+  @@map("repair_estimate_approvals")
+}
+model RepairPart {
+  id String @id @default(dbgenerated("gen_random_uuid()")) @db.Uuid
+  repairTicketId String @db.Uuid
+  variantId String @db.Uuid
+  quantity Int
+  stockMovementId String @unique @db.Uuid
+  createdBy String @db.Uuid
+  createdAt DateTime @default(now()) @db.Timestamptz(3)
+  returnMovementId String? @unique @db.Uuid
+  returnedBy String? @db.Uuid
+  returnedAt DateTime? @db.Timestamptz(3)
+  returnReason String?
+  @@map("repair_parts")
+}
+model RepairTest {
+  id String @id @default(dbgenerated("gen_random_uuid()")) @db.Uuid
+  repairTicketId String @db.Uuid
+  testName String
+  result String
+  createdBy String @db.Uuid
+  createdAt DateTime @default(dbgenerated("clock_timestamp()")) @db.Timestamptz(3)
+  @@map("repair_tests")
+}
+model RepairHandover {
+  id String @id @default(dbgenerated("gen_random_uuid()")) @db.Uuid
+  repairTicketId String @unique @db.Uuid
+  handoverType String
+  personName String
+  unpaidReason String?
+  handledBy String @db.Uuid
+  handedAt DateTime @default(now()) @db.Timestamptz(3)
+  @@map("repair_handovers")
+}
+
+model SoftwareCounter {
+  year Int @id
+  last Int
+  @@map("software_counters")
+}
+model SoftwareRequest {
+  id String @id @default(dbgenerated("gen_random_uuid()")) @db.Uuid
+  requestNumber String @unique
+  customerId String @db.Uuid
+  branchId String @db.Uuid
+  channel String
+  status String
+  problemDescription String
+  deviceBrand String
+  deviceModel String
+  imei String?
+  conditionOnIntake String?
+  accessoriesReceived String?
+  customerNameSnapshot String
+  contactPhoneSnapshot String
+  createdBy String @db.Uuid
+  createdAt DateTime @default(now()) @db.Timestamptz(3)
+  receivedBy String? @db.Uuid
+  receivedAt DateTime? @db.Timestamptz(3)
+  closeReason String?
+  @@map("software_requests")
+}
+model SoftwareStatusHistory {
+  id String @id @default(dbgenerated("gen_random_uuid()")) @db.Uuid
+  softwareRequestId String @db.Uuid
+  fromStatus String?
+  toStatus String
+  changedBy String @db.Uuid
+  changedAt DateTime @default(dbgenerated("clock_timestamp()")) @db.Timestamptz(3)
+  @@map("software_status_history")
+}
+model SoftwareDiagnosis {
+  id String @id @default(dbgenerated("gen_random_uuid()")) @db.Uuid
+  softwareRequestId String @db.Uuid
+  technicianId String @db.Uuid
+  diagnosis String
+  createdAt DateTime @default(now()) @db.Timestamptz(3)
+  @@map("software_diagnoses")
+}
+model SoftwareAssignment {
+  id String @id @default(dbgenerated("gen_random_uuid()")) @db.Uuid
+  softwareRequestId String @db.Uuid
+  technicianId String @db.Uuid
+  assignedBy String @db.Uuid
+  assignedAt DateTime @default(now()) @db.Timestamptz(3)
+  @@map("software_assignments")
+}
+model SoftwareTest {
+  id String @id @default(dbgenerated("gen_random_uuid()")) @db.Uuid
+  softwareRequestId String @db.Uuid
+  testName String
+  result String
+  createdBy String @db.Uuid
+  createdAt DateTime @default(dbgenerated("clock_timestamp()")) @db.Timestamptz(3)
+  @@map("software_tests")
+}
+model SoftwareHandover {
+  id String @id @default(dbgenerated("gen_random_uuid()")) @db.Uuid
+  softwareRequestId String @unique @db.Uuid
+  handoverType String
+  personName String
+  unpaidReason String?
+  handledBy String @db.Uuid
+  handedAt DateTime @default(now()) @db.Timestamptz(3)
+  @@map("software_handovers")
+}
+model SoftwareJob {
+  id String @id @default(dbgenerated("gen_random_uuid()")) @db.Uuid
+  repairTicketId String? @db.Uuid
+  softwareRequestId String? @db.Uuid
+  serviceType String
+  serviceId String? @db.Uuid
+  description String
+  status String @default("PENDING")
+  dataConsentAt DateTime? @db.Timestamptz(3)
+  consentReference String?
+  createdBy String @db.Uuid
+  createdAt DateTime @default(now()) @db.Timestamptz(3)
+  completedBy String? @db.Uuid
+  completedAt DateTime? @db.Timestamptz(3)
+  @@map("software_jobs")
+}
+
+model BuybackRequest {
+  id String @id @default(dbgenerated("gen_random_uuid()")) @db.Uuid
+  branchId String @db.Uuid
+  customerId String @db.Uuid
+  customerNameSnapshot String
+  contactPhoneSnapshot String
+  deviceDescription String
+  sellerIdType String
+  sellerIdNumber String
+  ownershipDeclared Boolean
+  status String @default("OPEN")
+  closeReason String?
+  createdBy String @db.Uuid
+  createdAt DateTime @default(now()) @db.Timestamptz(3)
+  @@map("buyback_requests")
+}
+
+model DeviceInspection {
+  id String @id @default(dbgenerated("gen_random_uuid()")) @db.Uuid
+  seq BigInt @default(autoincrement())
+  buybackRequestId String @db.Uuid
+  inspectedBy String @db.Uuid
+  inspectedAt DateTime @default(now()) @db.Timestamptz(3)
+  variantId String @db.Uuid
+  imei String?
+  serialNumber String?
+  condition String
+  ownershipCheck String
+  notes String?
+  @@map("device_inspections")
+}
+
+model BuybackOffer {
+  id String @id @default(dbgenerated("gen_random_uuid()")) @db.Uuid
+  buybackRequestId String @db.Uuid
+  inspectionId String @db.Uuid
+  version Int
+  offeredAmount Decimal @db.Decimal(18, 2)
+  currencyCode String
+  validUntil DateTime @db.Timestamptz(3)
+  status String @default("PENDING")
+  approvalChannel String?
+  respondedAt DateTime? @db.Timestamptz(3)
+  respondedBy String? @db.Uuid
+  evidenceReference String?
+  createdBy String @db.Uuid
+  createdAt DateTime @default(now()) @db.Timestamptz(3)
+  @@unique([buybackRequestId, version])
+  @@map("buyback_offers")
+}
+
+model BuybackTransaction {
+  id String @id @default(dbgenerated("gen_random_uuid()")) @db.Uuid
+  branchId String @db.Uuid
+  buybackRequestId String @unique @db.Uuid
+  offerId String @db.Uuid
+  productUnitId String @db.Uuid
+  agreedAmount Decimal @db.Decimal(18, 2)
+  currencyCode String
+  exchangeRate Decimal @db.Decimal(18, 6)
+  agreedAmountYER Decimal @db.Decimal(18, 2)
+  status String @default("COMPLETED")
+  previousStatus String?
+  previousVariantId String? @db.Uuid
+  previousBranchId String? @db.Uuid
+  previousSerialNumber String?
+  releasedSaleItemId String? @db.Uuid
+  completedBy String @db.Uuid
+  completedAt DateTime @default(now()) @db.Timestamptz(3)
+  reversedBy String? @db.Uuid
+  reversedAt DateTime? @db.Timestamptz(3)
+  reversalReason String?
+  @@map("buyback_transactions")
+}
+
+model BuybackPaymentAllocation {
+  id String @id @default(dbgenerated("gen_random_uuid()")) @db.Uuid
+  buybackTransactionId String @db.Uuid
+  disbursementId String @db.Uuid
+  disbursement Disbursement @relation(fields: [disbursementId], references: [id])
+  allocatedAmount Decimal @db.Decimal(18, 2)
+  documentCurrencyAmount Decimal @db.Decimal(18, 2)
+  exchangeRate Decimal @db.Decimal(18, 6)
+  createdAt DateTime @default(now()) @db.Timestamptz(3)
+  reversedAt DateTime? @db.Timestamptz(3)
+  reversedBy String? @db.Uuid
+  reversalReason String?
+  @@map("buyback_payment_allocations")
+}
+
+model StockReservation {
+  id        String   @id @default(dbgenerated("gen_random_uuid()")) @db.Uuid
+  saleId    String   @unique @db.Uuid
+  expiresAt DateTime @db.Timestamptz(3)
+  status    String   @default("ACTIVE")
+  items     StockReservationItem[]
+  @@map("stock_reservations")
+}
+
+model StockReservationItem {
+  id            String   @id @default(dbgenerated("gen_random_uuid()")) @db.Uuid
+  reservationId String  @db.Uuid
+  variantId     String  @db.Uuid
+  productUnitId String? @db.Uuid
+  quantity      Decimal @db.Decimal(18, 2)
+  reservation   StockReservation @relation(fields: [reservationId], references: [id])
+  @@map("stock_reservation_items")
+}
+
+model SaleDelivery {
+  id              String   @id @default(dbgenerated("gen_random_uuid()")) @db.Uuid
+  saleId          String    @unique @db.Uuid
+  recipientName   String
+  recipientPhone  String
+  addressSnapshot String
+  status          String    @default("PENDING")
+  deliveredBy     String?   @db.Uuid
+  deliveredAt     DateTime? @db.Timestamptz(3)
+  notes           String?
+  @@map("sale_deliveries")
+}
+
+model OtpChallenge {
+  id              String   @id @default(dbgenerated("gen_random_uuid()")) @db.Uuid
+  phoneNormalized String
+  purpose         String
+  codeHash        String
+  attempts        Int       @default(0)
+  expiresAt       DateTime  @db.Timestamptz(3)
+  consumedAt      DateTime? @db.Timestamptz(3)
+  createdAt       DateTime  @default(now()) @db.Timestamptz(3)
+  @@map("otp_challenges")
+}
+
+model ProductImage {
+  id         String   @id @default(dbgenerated("gen_random_uuid()")) @db.Uuid
+  productId  String   @db.Uuid
+  storageKey String   @unique
+  mimeType   String
+  createdBy  String   @db.Uuid
+  createdAt  DateTime @default(now()) @db.Timestamptz(3)
+  @@map("product_images")
+}
+
+model Notification {
+  id        String    @id @default(dbgenerated("gen_random_uuid()")) @db.Uuid
+  userId    String    @db.Uuid
+  type      String
+  title     String
+  body      String
+  readAt    DateTime? @db.Timestamptz(3)
+  createdAt DateTime  @default(now()) @db.Timestamptz(3)
+  @@map("notifications")
+}

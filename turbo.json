@@ -1,0 +1,3 @@
+{ "tasks": {
+  "build": { "dependsOn": ["^build"], "outputs": ["dist/**", ".next/**", "!.next/cache/**"] },
+  "test": { "dependsOn": ["build"], "env": ["DATABASE_URL", "JWT_SECRET"] } } }

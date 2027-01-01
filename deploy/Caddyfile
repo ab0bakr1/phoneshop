@@ -1,0 +1,13 @@
+{$DOMAIN} {
+	header Strict-Transport-Security "max-age=31536000"
+	request_body {
+		max_size 6MB
+	}
+	# Straight to the API, so it sees the real client address for rate limiting.
+	handle_path /api/* {
+		reverse_proxy api:3001
+	}
+	handle {
+		reverse_proxy web:3000
+	}
+}

@@ -1,0 +1,38 @@
+name: ci
+on: [push, pull_request]
+jobs:
+  test:
+    runs-on: ubuntu-latest
+    services:
+      postgres:
+        image: postgres:16
+        env: { POSTGRES_USER: phoneshop, POSTGRES_PASSWORD: phoneshop, POSTGRES_DB: phoneshop_test }
+        ports: ["5432:5432"]
+        options: --health-cmd pg_isready --health-interval 5s --health-retries 10
+    env:
+      DATABASE_URL: postgresql://phoneshop:phoneshop@localhost:5432/phoneshop_test
+      JWT_SECRET: ci-only-secret-ci-only-secret-ci-only
+    steps:
+      - uses: actions/checkout@v4
+      - uses: pnpm/action-setup@v4
+      - uses: actions/setup-node@v4
+        with: { node-version: 22, cache: pnpm }
+      - run: pnpm install --frozen-lockfile
+      - run: pnpm build
+      - run: pnpm --filter @phoneshop/api migrate
+      - run: pnpm test
+      - name: Backup and restore drill (SRS 17.10)
+        env:
+          PG_EXEC: ""
+          PGHOST: localhost
+          PGPASSWORD: phoneshop
+          PGUSER: phoneshop
+          DB_OWNER: phoneshop
+          DB_NAME: phoneshop_test
+          APP_DB_PASSWORD: ci-app-password
+          BACKUP_DEST: /tmp/backups
+        run: |
+          sudo apt-get update -qq && sudo apt-get install -y -qq age rclone
+          age-keygen -o /tmp/key.txt
+          export AGE_IDENTITY=/tmp/key.txt AGE_RECIPIENT=$(age-keygen -y /tmp/key.txt)
+          ./deploy/backup.sh && ./deploy/restore-drill.sh
